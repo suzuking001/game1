@@ -67,6 +67,18 @@ canvas {
   mix-blend-mode: screen;
 }
 
+#lockon {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border: 2px solid rgba(255, 120, 120, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 16px rgba(255, 120, 120, 0.6);
+  display: none;
+  pointer-events: none;
+  animation: lockPulse 1s ease-in-out infinite;
+}
+
 #status {
   position: absolute;
   left: 20px;
@@ -81,6 +93,16 @@ canvas {
   white-space: pre-line;
   min-width: 160px;
   pointer-events: none;
+}
+
+@keyframes lockPulse {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.5;
+  }
 }
 
 #damage {

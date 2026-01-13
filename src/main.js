@@ -23,13 +23,33 @@ const pointerState = {
   yaw: 0,
   pitch: 0,
   sensitivity: 0.002,
+  gamepadSensitivity: 1.4,
   minPitch: -0.6,
   maxPitch: 1.1,
+};
+
+const inputState = {
+  forward: false,
+  backward: false,
+  left: false,
+  right: false,
+  ascend: false,
+  descend: false,
+  boost: false,
+  fire: false,
+  lockToggle: false,
+  quickBoost: false,
+};
+
+const gamepadState = {
+  index: null,
+  prevButtons: [],
 };
 
 const hud = document.getElementById("hud");
 const status = document.getElementById("status");
 const damageOverlay = document.getElementById("damage");
+const lockon = document.getElementById("lockon");
 document.body.addEventListener("click", () => document.body.requestPointerLock());
 document.addEventListener("pointerlockchange", () => {
   pointerState.isLocked = document.pointerLockElement === document.body;
@@ -47,8 +67,23 @@ document.addEventListener("mousemove", (event) => {
 });
 
 document.addEventListener("mousedown", (event) => {
-  if (event.button !== 0) return;
-  tryShoot();
+  if (event.button === 0) {
+    inputState.fire = true;
+  }
+});
+document.addEventListener("mouseup", (event) => {
+  if (event.button === 0) {
+    inputState.fire = false;
+  }
+});
+
+window.addEventListener("gamepadconnected", (event) => {
+  gamepadState.index = event.gamepad.index;
+});
+window.addEventListener("gamepaddisconnected", (event) => {
+  if (gamepadState.index === event.gamepad.index) {
+    gamepadState.index = null;
+  }
 });
 
 const ambient = new THREE.HemisphereLight(0x9fc2d6, 0x1a1d21, 0.55);
@@ -107,26 +142,8 @@ const buildingTexture = createBuildingTexture();
 createCityBlocks(buildingTexture);
 createStreetDetails();
 
-const keys = {
-  forward: false,
-  backward: false,
-  left: false,
-  right: false,
-  sprint: false,
-};
-
-const moveState = {
-  velocity: new THREE.Vector3(),
-  verticalSpeed: 0,
-  onGround: true,
-};
-
 const player = {
   height: 1.7,
-  walkSpeed: 11,
-  runSpeed: 19,
-  gravity: 18,
-  jumpSpeed: 6.5,
 };
 
 const playerState = {
@@ -135,8 +152,26 @@ const playerState = {
   isAlive: true,
 };
 
+const flightState = {
+  velocity: new THREE.Vector3(),
+  accel: 26,
+  maxSpeed: 38,
+  boostAccel: 48,
+  boostMaxSpeed: 72,
+  quickBoostImpulse: 46,
+  quickBoostCooldown: 0.6,
+  lastQuickBoost: -10,
+  drag: 0.94,
+  minAltitude: 4,
+  maxAltitude: 180,
+};
+
+const wingState = {
+  intensity: 0.5,
+};
+
 const playerObject = new THREE.Object3D();
-playerObject.position.set(0, player.height, 120);
+playerObject.position.set(0, 20, 120);
 scene.add(playerObject);
 
 const walker = new THREE.Object3D();
@@ -151,6 +186,44 @@ playerVisual.add(fallbackAvatarGroup);
 const playerModelHolder = new THREE.Object3D();
 playerModelHolder.visible = false;
 playerVisual.add(playerModelHolder);
+
+const wingGroup = new THREE.Group();
+wingGroup.position.set(0, 0.3, -0.4);
+playerVisual.add(wingGroup);
+
+const wingMaterial = new THREE.MeshBasicMaterial({
+  color: 0x7fd7ff,
+  transparent: true,
+  opacity: 0.45,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const wingGeometry = new THREE.PlaneGeometry(2.6, 1.3);
+const wingLeft = new THREE.Mesh(wingGeometry, wingMaterial);
+wingLeft.position.set(-1.4, 0.2, 0);
+wingLeft.rotation.y = Math.PI * 0.6;
+wingLeft.rotation.z = 0.25;
+wingGroup.add(wingLeft);
+
+const wingRight = new THREE.Mesh(wingGeometry, wingMaterial);
+wingRight.position.set(1.4, 0.2, 0);
+wingRight.rotation.y = -Math.PI * 0.6;
+wingRight.rotation.z = -0.25;
+wingGroup.add(wingRight);
+
+const sigilMaterial = new THREE.MeshBasicMaterial({
+  color: 0x9de4ff,
+  transparent: true,
+  opacity: 0.25,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const sigil = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.7, 36), sigilMaterial);
+sigil.rotation.x = -Math.PI / 2;
+sigil.position.y = -1.3;
+playerVisual.add(sigil);
 
 const avatar = new THREE.Mesh(
   new THREE.CapsuleGeometry(0.6, 1.4, 4, 8),
@@ -191,11 +264,6 @@ fallbackAvatarGroup.add(rightLeg);
 fallbackAvatarGroup.updateMatrixWorld(true);
 const fallbackFootY = new THREE.Box3().setFromObject(fallbackAvatarGroup).min.y;
 
-const walkCycle = {
-  phase: 0,
-  speed: 0,
-};
-
 const cameraRig = {
   distance: 9,
   height: 2.6,
@@ -204,21 +272,77 @@ const cameraRig = {
 };
 
 const weapon = {
-  cooldown: 0.18,
+  cooldown: 0.16,
   lastShot: -10,
-  range: 200,
-  damage: 45,
+  speed: 140,
+  damage: 32,
+  life: 2.8,
+  homingStrength: 5,
 };
 
-const enemyConfig = {
-  maxCount: 8,
-  spawnInterval: 3.5,
-  moveSpeed: 4.2,
-  health: 100,
-  radius: 1.1,
-  shootRange: 38,
-  shootCooldown: 1.35,
-  damage: 8,
+const projectileConfig = {
+  radius: 0.45,
+  enemyRadius: 0.55,
+};
+
+const projectileGeometry = new THREE.SphereGeometry(0.22, 12, 12);
+const projectileMaterials = {
+  player: new THREE.MeshStandardMaterial({
+    color: 0x8feaff,
+    emissive: 0x5fd6ff,
+    emissiveIntensity: 1.4,
+  }),
+  enemy: new THREE.MeshStandardMaterial({
+    color: 0xff6a5c,
+    emissive: 0xff3b2f,
+    emissiveIntensity: 1.2,
+  }),
+};
+
+const enemyTypes = {
+  drone: {
+    health: 80,
+    radius: 1.3,
+    scale: 1.1,
+    speed: 18,
+    orbitRadius: 36,
+    altitude: 12,
+    shootRange: 110,
+    shootCooldown: 1.4,
+    damage: 10,
+    projectileSpeed: 85,
+  },
+  bruiser: {
+    health: 160,
+    radius: 2.0,
+    scale: 1.6,
+    speed: 14,
+    orbitRadius: 44,
+    altitude: 14,
+    shootRange: 120,
+    shootCooldown: 1.1,
+    damage: 14,
+    projectileSpeed: 92,
+  },
+  boss: {
+    health: 420,
+    radius: 3.4,
+    scale: 2.4,
+    speed: 10,
+    orbitRadius: 60,
+    altitude: 18,
+    shootRange: 150,
+    shootCooldown: 0.9,
+    damage: 20,
+    projectileSpeed: 105,
+  },
+};
+
+const lockState = {
+  target: null,
+  yaw: 0,
+  pitch: 0,
+  range: 160,
 };
 
 const modelConfig = {
@@ -234,14 +358,28 @@ const enemyGroup = new THREE.Group();
 scene.add(enemyGroup);
 
 const enemies = [];
-const enemyTargets = [];
-const tracers = [];
+const projectiles = [];
+const effects = [];
 let enemyModelTemplate = null;
 
 const gameState = {
   time: 0,
-  spawnTimer: 0,
   kills: 0,
+};
+
+const waveConfig = {
+  baseCount: 6,
+  spawnInterval: 0.6,
+  maxActive: 10,
+  bossEvery: 3,
+};
+
+const waveState = {
+  number: 1,
+  queue: [],
+  spawnTimer: 0,
+  intermission: 0,
+  state: "spawning",
 };
 
 const clock = new THREE.Clock();
@@ -250,7 +388,6 @@ const right = new THREE.Vector3();
 const up = new THREE.Vector3(0, 1, 0);
 const cameraDesired = new THREE.Vector3();
 const cameraLookAt = new THREE.Vector3();
-const raycaster = new THREE.Raycaster();
 const tempVector = new THREE.Vector3();
 const tempVector2 = new THREE.Vector3();
 
@@ -259,37 +396,45 @@ updateStatus();
 loadPlayerModel();
 loadEnemyModel();
 
-for (let i = 0; i < 3; i += 1) {
-  spawnEnemy();
-}
+startWave();
 
 document.addEventListener("keydown", (event) => {
   switch (event.code) {
     case "KeyW":
     case "ArrowUp":
-      keys.forward = true;
+      inputState.forward = true;
       break;
     case "KeyS":
     case "ArrowDown":
-      keys.backward = true;
+      inputState.backward = true;
       break;
     case "KeyA":
     case "ArrowLeft":
-      keys.left = true;
+      inputState.left = true;
       break;
     case "KeyD":
     case "ArrowRight":
-      keys.right = true;
+      inputState.right = true;
+      break;
+    case "Space":
+      inputState.ascend = true;
+      break;
+    case "ControlLeft":
+    case "ControlRight":
+      inputState.descend = true;
       break;
     case "ShiftLeft":
     case "ShiftRight":
-      keys.sprint = true;
-      break;
-    case "Space":
-      if (moveState.onGround) {
-        moveState.verticalSpeed = player.jumpSpeed;
-        moveState.onGround = false;
+      if (!inputState.boost) {
+        inputState.quickBoost = true;
       }
+      inputState.boost = true;
+      break;
+    case "KeyF":
+      inputState.fire = true;
+      break;
+    case "KeyQ":
+      inputState.lockToggle = true;
       break;
     default:
       break;
@@ -300,23 +445,33 @@ document.addEventListener("keyup", (event) => {
   switch (event.code) {
     case "KeyW":
     case "ArrowUp":
-      keys.forward = false;
+      inputState.forward = false;
       break;
     case "KeyS":
     case "ArrowDown":
-      keys.backward = false;
+      inputState.backward = false;
       break;
     case "KeyA":
     case "ArrowLeft":
-      keys.left = false;
+      inputState.left = false;
       break;
     case "KeyD":
     case "ArrowRight":
-      keys.right = false;
+      inputState.right = false;
+      break;
+    case "Space":
+      inputState.ascend = false;
+      break;
+    case "ControlLeft":
+    case "ControlRight":
+      inputState.descend = false;
       break;
     case "ShiftLeft":
     case "ShiftRight":
-      keys.sprint = false;
+      inputState.boost = false;
+      break;
+    case "KeyF":
+      inputState.fire = false;
       break;
     default:
       break;
@@ -332,72 +487,88 @@ window.addEventListener("resize", () => {
 renderer.setAnimationLoop(() => {
   const delta = Math.min(clock.getDelta(), 0.033);
   gameState.time = clock.elapsedTime;
+  const frameInput = getFrameInput(delta);
   if (pointerState.isLocked && playerState.isAlive) {
-    updateMovement(delta);
+    updateMovement(delta, frameInput);
+    if (frameInput.fire) {
+      tryShoot();
+    }
+    if (frameInput.lockToggle) {
+      toggleLockOn();
+    }
   }
   updateEnemies(delta, gameState.time);
-  updateTracers(delta);
+  updateProjectiles(delta);
+  updateEffects(delta);
+  updateLockOn(delta);
   updateCamera(delta);
+  updateLockOnUI();
   updateStatus();
 
   renderer.render(scene, camera);
 });
 
-function updateMovement(delta) {
-  const speed = keys.sprint ? player.runSpeed : player.walkSpeed;
-  const moveX = Number(keys.right) - Number(keys.left);
-  const moveZ = Number(keys.forward) - Number(keys.backward);
-  const moveAmount = Math.min(1, Math.hypot(moveX, moveZ));
+function updateMovement(delta, input) {
   const yaw = pointerState.yaw;
   playerObject.rotation.y = yaw;
   forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
   right.crossVectors(forward, up).normalize();
 
-  if (moveX !== 0) {
-    const offset = moveX * speed * delta;
-    playerObject.position.addScaledVector(right, offset);
-    if (isBlocked(playerObject.position)) {
-      playerObject.position.addScaledVector(right, -offset);
-    }
+  const desired = tempVector
+    .set(0, 0, 0)
+    .addScaledVector(right, input.moveX)
+    .addScaledVector(forward, input.moveZ)
+    .addScaledVector(up, input.moveY);
+  if (desired.lengthSq() > 0.001) {
+    desired.normalize();
   }
 
-  if (moveZ !== 0) {
-    const offset = moveZ * speed * delta;
-    playerObject.position.addScaledVector(forward, offset);
-    if (isBlocked(playerObject.position)) {
-      playerObject.position.addScaledVector(forward, -offset);
-    }
+  const accel = input.boost ? flightState.boostAccel : flightState.accel;
+  const maxSpeed = input.boost ? flightState.boostMaxSpeed : flightState.maxSpeed;
+
+  flightState.velocity.addScaledVector(desired, accel * delta);
+
+  if (input.quickBoost && gameState.time - flightState.lastQuickBoost >= flightState.quickBoostCooldown) {
+    flightState.lastQuickBoost = gameState.time;
+    const boostDir = desired.lengthSq() > 0.001 ? desired : forward.clone();
+    flightState.velocity.addScaledVector(boostDir, flightState.quickBoostImpulse);
+    spawnMagicBurst(playerObject.position, 0x7fd7ff);
+  }
+
+  const drag = Math.pow(flightState.drag, delta * 60);
+  flightState.velocity.multiplyScalar(drag);
+
+  if (flightState.velocity.length() > maxSpeed) {
+    flightState.velocity.setLength(maxSpeed);
+  }
+
+  const nextPos = tempVector2.copy(playerObject.position).addScaledVector(flightState.velocity, delta);
+  if (!isBlocked(nextPos, playerRadius, nextPos.y)) {
+    playerObject.position.copy(nextPos);
+  } else {
+    flightState.velocity.multiplyScalar(0.2);
   }
 
   const position = playerObject.position;
-  if (Math.abs(position.x) > worldHalf || Math.abs(position.z) > worldHalf) {
-    position.x = THREE.MathUtils.clamp(position.x, -worldHalf, worldHalf);
-    position.z = THREE.MathUtils.clamp(position.z, -worldHalf, worldHalf);
-  }
+  position.x = THREE.MathUtils.clamp(position.x, -worldHalf, worldHalf);
+  position.z = THREE.MathUtils.clamp(position.z, -worldHalf, worldHalf);
+  position.y = THREE.MathUtils.clamp(position.y, flightState.minAltitude, flightState.maxAltitude);
 
-  moveState.verticalSpeed -= player.gravity * delta;
-  position.y += moveState.verticalSpeed * delta;
-  if (position.y <= player.height) {
-    position.y = player.height;
-    moveState.verticalSpeed = 0;
-    moveState.onGround = true;
-  }
+  const tiltX = THREE.MathUtils.clamp(-input.moveZ * 0.35, -0.6, 0.6);
+  const tiltZ = THREE.MathUtils.clamp(input.moveX * 0.5, -0.7, 0.7);
+  walker.rotation.x = THREE.MathUtils.lerp(walker.rotation.x, tiltX, 0.12);
+  walker.rotation.z = THREE.MathUtils.lerp(walker.rotation.z, tiltZ, 0.12);
 
-  updateWalkAnimation(delta, moveAmount);
+  updateFlightVFX(delta, input, flightState.velocity.length());
 }
 
-function updateWalkAnimation(delta, moveAmount) {
-  const target = moveAmount * (keys.sprint ? 2.2 : 1.4);
-  walkCycle.speed = THREE.MathUtils.lerp(walkCycle.speed, target, 0.12);
-  walkCycle.phase = (walkCycle.phase + walkCycle.speed * delta) % 1;
-
-  const swing = Math.sin(walkCycle.phase * Math.PI * 2);
-  const lift = Math.abs(Math.cos(walkCycle.phase * Math.PI * 2));
-  const legSwing = swing * (keys.sprint ? 0.9 : 0.6) * moveAmount;
-
-  leftLeg.rotation.x = legSwing;
-  rightLeg.rotation.x = -legSwing;
-  walker.position.y = lift * 0.06 * moveAmount;
+function updateFlightVFX(delta, input, speed) {
+  const targetIntensity = input.boost ? 1 : THREE.MathUtils.clamp(speed / flightState.boostMaxSpeed, 0.2, 0.8);
+  wingState.intensity = THREE.MathUtils.lerp(wingState.intensity, targetIntensity, 0.15);
+  const wingOpacity = 0.25 + wingState.intensity * 0.55;
+  wingMaterial.opacity = wingOpacity;
+  sigilMaterial.opacity = 0.15 + wingState.intensity * 0.5;
+  sigil.rotation.z += delta * (0.8 + wingState.intensity * 2.2);
 }
 
 function updateCamera(delta) {
@@ -426,15 +597,11 @@ function updateCamera(delta) {
 
 function updateEnemies(delta, now) {
   if (!playerState.isAlive) return;
-
-  gameState.spawnTimer += delta;
-  if (gameState.spawnTimer >= enemyConfig.spawnInterval && enemies.length < enemyConfig.maxCount) {
-    spawnEnemy();
-    gameState.spawnTimer = 0;
-  }
+  updateWave(delta);
 
   for (let i = enemies.length - 1; i >= 0; i -= 1) {
     const enemy = enemies[i];
+    const data = enemy.userData;
     const toPlayer = tempVector.copy(playerObject.position).sub(enemy.position);
     const distance = toPlayer.length();
 
@@ -442,52 +609,276 @@ function updateEnemies(delta, now) {
       enemy.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
     }
 
-    if (distance > 2.6) {
-      const dir = toPlayer.normalize();
-      const step = enemy.userData.speed * delta;
-      const nextPos = tempVector2.copy(enemy.position).addScaledVector(dir, step);
+    data.orbitAngle += data.orbitSpeed * delta * data.orbitDir;
+    const orbitOffset = tempVector2
+      .set(Math.sin(data.orbitAngle), 0, Math.cos(data.orbitAngle))
+      .multiplyScalar(data.orbitRadius);
+    const desiredPos = tempVector
+      .copy(playerObject.position)
+      .add(orbitOffset)
+      .setY(playerObject.position.y + data.altitude);
 
-      if (!isBlocked(nextPos, enemyConfig.radius)) {
+    const toDesired = tempVector2.copy(desiredPos).sub(enemy.position);
+    if (toDesired.lengthSq() > 0.01) {
+      toDesired.normalize();
+      const step = data.speed * delta;
+      const nextPos = tempVector.copy(enemy.position).addScaledVector(toDesired, step);
+      if (!isBlocked(nextPos, data.radius, nextPos.y)) {
         enemy.position.copy(nextPos);
-      } else {
-        const side = tempVector2.set(-dir.z, 0, dir.x);
-        const sidePos = tempVector.copy(enemy.position).addScaledVector(side, step * 0.7);
-        if (!isBlocked(sidePos, enemyConfig.radius)) {
-          enemy.position.copy(sidePos);
-        }
       }
     }
 
-    if (distance <= enemyConfig.shootRange && now - enemy.userData.lastShot >= enemy.userData.shootCooldown) {
+    if (distance <= data.shootRange && now - data.lastShot >= data.shootCooldown) {
       enemyShoot(enemy, now);
+    }
+
+    enemy.position.x = THREE.MathUtils.clamp(enemy.position.x, -worldHalf, worldHalf);
+    enemy.position.z = THREE.MathUtils.clamp(enemy.position.z, -worldHalf, worldHalf);
+    enemy.position.y = THREE.MathUtils.clamp(enemy.position.y, flightState.minAltitude + 2, flightState.maxAltitude - 8);
+  }
+}
+
+function updateProjectiles(delta) {
+  for (let i = projectiles.length - 1; i >= 0; i -= 1) {
+    const projectile = projectiles[i];
+    projectile.life -= delta;
+    if (projectile.life <= 0) {
+      removeProjectile(i);
+      continue;
+    }
+
+    if (projectile.homingTarget && enemies.includes(projectile.homingTarget)) {
+      const toTarget = tempVector.copy(projectile.homingTarget.position).sub(projectile.mesh.position);
+      if (toTarget.lengthSq() > 0.01) {
+        toTarget.normalize();
+        const desired = tempVector2.copy(toTarget).multiplyScalar(projectile.speed);
+        projectile.velocity.lerp(desired, projectile.homingStrength * delta);
+      }
+    }
+
+    projectile.mesh.position.addScaledVector(projectile.velocity, delta);
+    const pos = projectile.mesh.position;
+    if (
+      Math.abs(pos.x) > worldHalf + 120 ||
+      Math.abs(pos.z) > worldHalf + 120 ||
+      pos.y < 0 ||
+      pos.y > flightState.maxAltitude + 80
+    ) {
+      removeProjectile(i);
+      continue;
+    }
+
+    if (projectile.owner === "player") {
+      if (checkProjectileHitsEnemy(projectile)) {
+        removeProjectile(i);
+      }
+    } else if (projectile.owner === "enemy") {
+      if (checkProjectileHitsPlayer(projectile)) {
+        removeProjectile(i);
+      }
     }
   }
 }
 
-function updateTracers(delta) {
-  for (let i = tracers.length - 1; i >= 0; i -= 1) {
-    const tracer = tracers[i];
-    tracer.life -= delta;
-    if (tracer.life <= 0) {
-      tracer.line.geometry.dispose();
-      tracer.line.material.dispose();
-      scene.remove(tracer.line);
-      tracers.splice(i, 1);
-    } else {
-      tracer.line.material.opacity = tracer.life / tracer.maxLife;
+function updateEffects(delta) {
+  for (let i = effects.length - 1; i >= 0; i -= 1) {
+    const effect = effects[i];
+    effect.life -= delta;
+    if (effect.life <= 0) {
+      effect.mesh.geometry.dispose();
+      effect.mesh.material.dispose();
+      scene.remove(effect.mesh);
+      effects.splice(i, 1);
+      continue;
     }
+    effect.mesh.material.opacity = effect.life / effect.maxLife;
+    effect.mesh.scale.addScalar(delta * effect.expandRate);
   }
+}
+
+function getFrameInput(delta) {
+  const gamepadInput = readGamepadInput(delta);
+  const moveX = clampAxis((inputState.right ? 1 : 0) - (inputState.left ? 1 : 0) + gamepadInput.moveX);
+  const moveZ = clampAxis((inputState.forward ? 1 : 0) - (inputState.backward ? 1 : 0) + gamepadInput.moveZ);
+  const moveY = clampAxis((inputState.ascend ? 1 : 0) - (inputState.descend ? 1 : 0) + gamepadInput.moveY);
+  const boost = inputState.boost || gamepadInput.boost;
+  const quickBoost = inputState.quickBoost || gamepadInput.quickBoost;
+  const fire = inputState.fire || gamepadInput.fire;
+  const lockToggle = inputState.lockToggle || gamepadInput.lockToggle;
+
+  inputState.quickBoost = false;
+  inputState.lockToggle = false;
+
+  return {
+    moveX,
+    moveY,
+    moveZ,
+    boost,
+    quickBoost,
+    fire,
+    lockToggle,
+  };
+}
+
+function readGamepadInput(delta) {
+  const pad = getActiveGamepad();
+  if (!pad) {
+    return { moveX: 0, moveY: 0, moveZ: 0, boost: false, quickBoost: false, fire: false, lockToggle: false };
+  }
+
+  const axes = pad.axes || [];
+  const buttons = pad.buttons || [];
+  const moveX = applyDeadzone(axes[0] || 0);
+  const moveZ = -applyDeadzone(axes[1] || 0);
+  const lookX = applyDeadzone(axes[2] || 0, 0.1);
+  const lookY = applyDeadzone(axes[3] || 0, 0.1);
+
+  pointerState.yaw -= lookX * pointerState.gamepadSensitivity * delta;
+  pointerState.pitch -= lookY * pointerState.gamepadSensitivity * delta;
+  pointerState.pitch = THREE.MathUtils.clamp(pointerState.pitch, pointerState.minPitch, pointerState.maxPitch);
+
+  const ascend = buttons[0]?.pressed ? 1 : 0;
+  const descend = buttons[1]?.pressed ? 1 : 0;
+  const moveY = ascend - descend;
+  const boost = buttons[5]?.pressed || false;
+  const fire = (buttons[7]?.value || 0) > 0.2;
+  const lockPressed = buttons[4]?.pressed || false;
+
+  let quickBoost = false;
+  let lockToggle = false;
+  if (gamepadState.prevButtons.length) {
+    quickBoost = boost && !gamepadState.prevButtons[5];
+    lockToggle = lockPressed && !gamepadState.prevButtons[4];
+  }
+
+  gamepadState.prevButtons = buttons.map((btn) => btn.pressed);
+
+  return {
+    moveX,
+    moveY,
+    moveZ,
+    boost,
+    quickBoost,
+    fire,
+    lockToggle,
+  };
+}
+
+function getActiveGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  if (gamepadState.index !== null && pads[gamepadState.index]) {
+    return pads[gamepadState.index];
+  }
+  for (const pad of pads) {
+    if (pad) return pad;
+  }
+  return null;
+}
+
+function applyDeadzone(value, deadzone = 0.15) {
+  if (Math.abs(value) < deadzone) return 0;
+  return (value - Math.sign(value) * deadzone) / (1 - deadzone);
+}
+
+function clampAxis(value) {
+  return Math.max(-1, Math.min(1, value));
 }
 
 function updateStatus() {
   if (!status) return;
   const health = Math.max(0, Math.round(playerState.health));
   const gunReady = gameState.time - weapon.lastShot >= weapon.cooldown ? "Ready" : "Cooldown";
-  let text = `HP ${health}/${playerState.maxHealth}\nGun ${gunReady}\nEnemies ${enemies.length}/${enemyConfig.maxCount}\nKills ${gameState.kills}`;
+  const boostReady = gameState.time - flightState.lastQuickBoost >= flightState.quickBoostCooldown ? "Ready" : "Cooling";
+  const lockText = lockState.target ? "Locked" : "Free";
+  const waveText = waveState.state === "intermission" ? `Wave ${waveState.number} cleared` : `Wave ${waveState.number}`;
+  let text = `HP ${health}/${playerState.maxHealth}\nGun ${gunReady}\nBoost ${boostReady}\nLock ${lockText}\n${waveText}\nAlive ${enemies.length} | Incoming ${waveState.queue.length}\nKills ${gameState.kills}`;
   if (!playerState.isAlive) {
     text += "\nGAME OVER - Refresh to retry";
   }
   status.textContent = text;
+}
+
+function toggleLockOn() {
+  if (lockState.target) {
+    lockState.target = null;
+    return;
+  }
+  lockState.target = findLockTarget();
+  if (lockState.target) {
+    lockState.yaw = pointerState.yaw;
+    lockState.pitch = pointerState.pitch;
+  }
+}
+
+function updateLockOn(delta) {
+  if (!lockState.target) return;
+  if (!enemies.includes(lockState.target)) {
+    lockState.target = null;
+    return;
+  }
+
+  const toTarget = tempVector.copy(lockState.target.position).sub(playerObject.position);
+  const distance = toTarget.length();
+  if (distance > lockState.range) {
+    lockState.target = null;
+    return;
+  }
+
+  const horizontal = Math.max(0.001, Math.hypot(toTarget.x, toTarget.z));
+  const desiredYaw = Math.atan2(toTarget.x, toTarget.z);
+  const desiredPitch = Math.atan2(toTarget.y, horizontal);
+
+  lockState.yaw = THREE.MathUtils.lerpAngle(lockState.yaw, desiredYaw, 0.08 + delta * 0.6);
+  lockState.pitch = THREE.MathUtils.lerp(lockState.pitch, desiredPitch, 0.08 + delta * 0.6);
+  lockState.pitch = THREE.MathUtils.clamp(lockState.pitch, pointerState.minPitch, pointerState.maxPitch);
+
+  pointerState.yaw = lockState.yaw;
+  pointerState.pitch = lockState.pitch;
+}
+
+function updateLockOnUI() {
+  if (!lockon) return;
+  if (!lockState.target) {
+    lockon.style.display = "none";
+    return;
+  }
+
+  tempVector
+    .copy(lockState.target.position)
+    .add(new THREE.Vector3(0, lockState.target.userData.radius * 0.6, 0))
+    .project(camera);
+  const x = (tempVector.x * 0.5 + 0.5) * window.innerWidth;
+  const y = (-tempVector.y * 0.5 + 0.5) * window.innerHeight;
+
+  if (tempVector.z > 1 || tempVector.z < -1) {
+    lockon.style.display = "none";
+    return;
+  }
+
+  lockon.style.display = "block";
+  lockon.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+}
+
+function findLockTarget() {
+  if (!enemies.length) return null;
+  camera.getWorldDirection(tempVector);
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const enemy of enemies) {
+    const toEnemy = tempVector2.copy(enemy.position).sub(playerObject.position);
+    const distance = toEnemy.length();
+    if (distance > lockState.range) continue;
+    const dir = toEnemy.normalize();
+    const angle = Math.acos(THREE.MathUtils.clamp(tempVector.dot(dir), -1, 1));
+    const score = angle * 3 + distance / lockState.range;
+    if (score < bestScore) {
+      bestScore = score;
+      best = enemy;
+    }
+  }
+
+  return best;
 }
 
 function loadPlayerModel() {
@@ -550,70 +941,135 @@ function tryShoot() {
 
   weapon.lastShot = gameState.time;
   camera.getWorldDirection(tempVector);
-  raycaster.set(camera.position, tempVector);
-
-  const hits = raycaster.intersectObjects(enemyTargets, false);
-  const endPoint = tempVector2.copy(camera.position).addScaledVector(tempVector, weapon.range);
-
-  if (hits.length > 0) {
-    const hit = hits[0];
-    endPoint.copy(hit.point);
-    const enemyRoot = hit.object.userData.enemyRoot;
-    if (enemyRoot) {
-      damageEnemy(enemyRoot, weapon.damage);
-    }
-  }
-
-  createTracer(camera.position.clone(), endPoint.clone(), 0xb7f2ff, 0.05);
+  const spawnPos = tempVector2
+    .copy(playerObject.position)
+    .addScaledVector(tempVector, 2.4)
+    .add(new THREE.Vector3(0, 1.2, 0));
+  spawnProjectile({
+    position: spawnPos,
+    direction: tempVector,
+    speed: weapon.speed,
+    owner: "player",
+    damage: weapon.damage,
+    life: weapon.life,
+    homingTarget: lockState.target,
+    homingStrength: weapon.homingStrength,
+  });
+  spawnMagicBurst(spawnPos, 0x7fd7ff);
 }
 
-function spawnEnemy() {
-  const spawnPoint = findSpawnPoint();
-  if (!spawnPoint) return;
+function startWave() {
+  waveState.queue = buildWaveQueue(waveState.number);
+  waveState.spawnTimer = 0;
+  waveState.state = "spawning";
+}
+
+function updateWave(delta) {
+  if (waveState.state === "spawning") {
+    waveState.spawnTimer += delta;
+    if (
+      waveState.queue.length > 0 &&
+      waveState.spawnTimer >= waveConfig.spawnInterval &&
+      enemies.length < waveConfig.maxActive
+    ) {
+      const nextType = waveState.queue[0];
+      if (spawnEnemy(nextType)) {
+        waveState.queue.shift();
+      }
+      waveState.spawnTimer = 0;
+    }
+
+    if (waveState.queue.length === 0 && enemies.length === 0) {
+      waveState.state = "intermission";
+      waveState.intermission = 2.5;
+    }
+  } else if (waveState.state === "intermission") {
+    waveState.intermission -= delta;
+    if (waveState.intermission <= 0) {
+      waveState.number += 1;
+      startWave();
+    }
+  }
+}
+
+function buildWaveQueue(waveNumber) {
+  const total = waveConfig.baseCount + waveNumber * 2;
+  const queue = [];
+  const hasBoss = waveNumber % waveConfig.bossEvery === 0;
+  if (hasBoss) {
+    queue.push("boss");
+  }
+  for (let i = queue.length; i < total; i += 1) {
+    if (waveNumber >= 2 && i % 4 === 1) {
+      queue.push("bruiser");
+    } else {
+      queue.push("drone");
+    }
+  }
+  return queue;
+}
+
+function spawnEnemy(type = "drone") {
+  const config = enemyTypes[type] || enemyTypes.drone;
+  const spawnPoint = findSpawnPoint(config);
+  if (!spawnPoint) return false;
 
   const enemyRoot = new THREE.Object3D();
   enemyRoot.position.copy(spawnPoint);
   enemyRoot.userData = {
-    health: enemyConfig.health,
+    type,
+    health: config.health,
+    maxHealth: config.health,
+    radius: config.radius,
+    speed: config.speed,
+    orbitRadius: config.orbitRadius,
+    orbitDir: Math.random() > 0.5 ? 1 : -1,
+    orbitAngle: Math.random() * Math.PI * 2,
+    orbitSpeed: 0.6 + Math.random() * 0.7,
+    altitude: config.altitude + Math.random() * 6,
+    shootRange: config.shootRange,
+    shootCooldown: config.shootCooldown * (0.8 + Math.random() * 0.4),
     lastShot: -10,
-    shootCooldown: enemyConfig.shootCooldown * (0.7 + Math.random() * 0.6),
-    speed: enemyConfig.moveSpeed * (0.8 + Math.random() * 0.4),
-    targets: [],
+    damage: config.damage,
+    projectileSpeed: config.projectileSpeed,
   };
 
-  const hitBox = createEnemyHitbox(enemyRoot);
-  enemyRoot.userData.hitBox = hitBox;
-  registerEnemyTarget(hitBox, enemyRoot);
-
-  const enemyVisual = createEnemyVisual();
+  const enemyVisual = createEnemyVisual(type);
+  enemyRoot.userData.visual = enemyVisual;
+  enemyRoot.scale.setScalar(config.scale);
   enemyRoot.add(enemyVisual);
 
   enemyGroup.add(enemyRoot);
   enemies.push(enemyRoot);
+  return true;
 }
 
 function refreshEnemiesVisuals() {
   for (const enemy of enemies) {
-    for (let i = enemy.children.length - 1; i >= 0; i -= 1) {
-      const child = enemy.children[i];
-      if (child !== enemy.userData.hitBox) {
-        enemy.remove(child);
-      }
+    if (enemy.userData.visual) {
+      enemy.remove(enemy.userData.visual);
     }
-    enemy.add(createEnemyVisual());
+    const visual = createEnemyVisual(enemy.userData.type);
+    enemy.userData.visual = visual;
+    enemy.add(visual);
   }
 }
 
-function createEnemyVisual() {
+function createEnemyVisual(type) {
   if (enemyModelTemplate) {
     return SkeletonUtils.clone(enemyModelTemplate);
   }
 
   const fallbackGroup = new THREE.Group();
+  const colorMap = {
+    drone: 0x9a2f2f,
+    bruiser: 0xb66a2a,
+    boss: 0x6a2fa1,
+  };
   const bodyMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x8a3b3b).offsetHSL((Math.random() - 0.5) * 0.08, 0.1, 0.05),
+    color: colorMap[type] || 0x8a3b3b,
     roughness: 0.7,
-    metalness: 0.1,
+    metalness: 0.15,
   });
   const headMaterial = new THREE.MeshStandardMaterial({
     color: 0xd8c2a6,
@@ -634,37 +1090,22 @@ function createEnemyVisual() {
   return fallbackGroup;
 }
 
-function createEnemyHitbox(enemyRoot) {
-  const geometry = new THREE.CapsuleGeometry(enemyConfig.radius, 1.6, 4, 8);
-  const material = new THREE.MeshBasicMaterial({
-    color: 0x00ff00,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const hitBox = new THREE.Mesh(geometry, material);
-  hitBox.position.set(0, -0.4, 0);
-  hitBox.userData.enemyRoot = enemyRoot;
-  return hitBox;
-}
-
-function findSpawnPoint() {
-  const minDistance = 45;
-  for (let i = 0; i < 40; i += 1) {
-    const x = THREE.MathUtils.randFloat(-worldHalf + 10, worldHalf - 10);
-    const z = THREE.MathUtils.randFloat(-worldHalf + 10, worldHalf - 10);
-    const candidate = tempVector.set(x, player.height, z);
+function findSpawnPoint(config) {
+  const minDistance = 50;
+  for (let i = 0; i < 50; i += 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = THREE.MathUtils.randFloat(60, 120);
+    const altitude = THREE.MathUtils.randFloat(8, 26);
+    const x = playerObject.position.x + Math.sin(angle) * dist;
+    const z = playerObject.position.z + Math.cos(angle) * dist;
+    const y = THREE.MathUtils.clamp(playerObject.position.y + altitude, flightState.minAltitude + 4, flightState.maxAltitude - 10);
+    const candidate = tempVector.set(x, y, z);
     if (candidate.distanceTo(playerObject.position) < minDistance) continue;
-    if (isBlocked(candidate, enemyConfig.radius)) continue;
+    if (Math.abs(candidate.x) > worldHalf || Math.abs(candidate.z) > worldHalf) continue;
+    if (isBlocked(candidate, config.radius, candidate.y)) continue;
     return candidate.clone();
   }
   return null;
-}
-
-function registerEnemyTarget(mesh, enemyRoot) {
-  mesh.userData.enemyRoot = enemyRoot;
-  enemyTargets.push(mesh);
-  enemyRoot.userData.targets.push(mesh);
 }
 
 function removeEnemy(enemyRoot) {
@@ -673,30 +1114,96 @@ function removeEnemy(enemyRoot) {
   if (index >= 0) {
     enemies.splice(index, 1);
   }
-  if (enemyRoot.userData.targets) {
-    for (const target of enemyRoot.userData.targets) {
-      const tIndex = enemyTargets.indexOf(target);
-      if (tIndex >= 0) {
-        enemyTargets.splice(tIndex, 1);
-      }
-    }
-  }
 }
 
 function damageEnemy(enemyRoot, amount) {
   enemyRoot.userData.health -= amount;
   if (enemyRoot.userData.health <= 0) {
+    spawnMagicBurst(enemyRoot.position, 0xffa36b, enemyRoot.userData.radius * 0.7);
     removeEnemy(enemyRoot);
     gameState.kills += 1;
   }
 }
 
+function spawnProjectile({ position, direction, speed, owner, damage, life, homingTarget, homingStrength }) {
+  const material = owner === "enemy" ? projectileMaterials.enemy : projectileMaterials.player;
+  const mesh = new THREE.Mesh(projectileGeometry, material);
+  mesh.position.copy(position);
+  scene.add(mesh);
+  projectiles.push({
+    mesh,
+    velocity: direction.clone().normalize().multiplyScalar(speed),
+    speed,
+    owner,
+    damage,
+    life,
+    homingTarget: homingTarget || null,
+    homingStrength: homingStrength || 0,
+    radius: owner === "enemy" ? projectileConfig.enemyRadius : projectileConfig.radius,
+  });
+}
+
+function removeProjectile(index) {
+  const projectile = projectiles[index];
+  scene.remove(projectile.mesh);
+  projectiles.splice(index, 1);
+}
+
+function checkProjectileHitsEnemy(projectile) {
+  for (const enemy of enemies) {
+    const hitRadius = enemy.userData.radius + projectile.radius;
+    if (projectile.mesh.position.distanceTo(enemy.position) <= hitRadius) {
+      damageEnemy(enemy, projectile.damage);
+      spawnMagicBurst(projectile.mesh.position, 0x8feaff);
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkProjectileHitsPlayer(projectile) {
+  const hitRadius = playerRadius + projectile.radius + 0.4;
+  if (projectile.mesh.position.distanceTo(playerObject.position) <= hitRadius) {
+    damagePlayer(projectile.damage);
+    spawnMagicBurst(projectile.mesh.position, 0xff6a5c);
+    return true;
+  }
+  return false;
+}
+
+function spawnMagicBurst(position, color, size = 1) {
+  const geometry = new THREE.RingGeometry(0.4 * size, 0.9 * size, 18);
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.copy(position);
+  mesh.rotation.x = Math.random() * Math.PI;
+  mesh.rotation.y = Math.random() * Math.PI;
+  scene.add(mesh);
+  effects.push({ mesh, life: 0.5, maxLife: 0.5, expandRate: 2.2 + size });
+}
+
 function enemyShoot(enemyRoot, now) {
-  enemyRoot.userData.lastShot = now;
+  const data = enemyRoot.userData;
+  data.lastShot = now;
   const start = tempVector.copy(enemyRoot.position).add(new THREE.Vector3(0, 1.2, 0));
-  const end = tempVector2.copy(playerObject.position).add(new THREE.Vector3(0, 1.1, 0));
-  createTracer(start, end, 0xff7b5c, 0.08);
-  damagePlayer(enemyConfig.damage);
+  const target = tempVector2.copy(playerObject.position).add(new THREE.Vector3(0, 1.1, 0));
+  const dir = target.sub(start).normalize();
+  spawnProjectile({
+    position: start,
+    direction: dir,
+    speed: data.projectileSpeed,
+    owner: "enemy",
+    damage: data.damage,
+    life: 3,
+  });
+  spawnMagicBurst(start, 0xff5c4d);
 }
 
 function damagePlayer(amount) {
@@ -705,6 +1212,7 @@ function damagePlayer(amount) {
   triggerDamageFlash();
   if (playerState.health <= 0) {
     playerState.isAlive = false;
+    lockState.target = null;
   }
 }
 
@@ -721,21 +1229,15 @@ function triggerDamageFlash() {
   }, 120);
 }
 
-function createTracer(start, end, color, maxLife) {
-  const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
-  const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
-  const line = new THREE.Line(geometry, material);
-  scene.add(line);
-  tracers.push({ line, life: maxLife, maxLife });
-}
-
-function isBlocked(position, radius = playerRadius) {
+function isBlocked(position, radius = playerRadius, height = player.height) {
   for (const collider of colliders) {
     if (
       position.x > collider.minX - radius &&
       position.x < collider.maxX + radius &&
       position.z > collider.minZ - radius &&
-      position.z < collider.maxZ + radius
+      position.z < collider.maxZ + radius &&
+      height - radius < collider.maxY &&
+      height + radius > collider.minY
     ) {
       return true;
     }
@@ -798,6 +1300,7 @@ function populateBlock(centerX, centerZ, blockHalf, buildingTextureBase) {
 }
 
 function addBuilding(x, z, width, depth, height, buildingTextureBase) {
+  let colliderHeight = height;
   const geometry = new THREE.BoxGeometry(width, height, depth);
   const texture = buildingTextureBase.clone();
   texture.needsUpdate = true;
@@ -829,6 +1332,8 @@ function addBuilding(x, z, width, depth, height, buildingTextureBase) {
     maxX: x + width / 2,
     minZ: z - depth / 2,
     maxZ: z + depth / 2,
+    minY: 0,
+    maxY: height,
   });
 
   if (height > 70 && Math.random() > 0.5) {
@@ -847,6 +1352,8 @@ function addBuilding(x, z, width, depth, height, buildingTextureBase) {
     roof.castShadow = true;
     roof.receiveShadow = true;
     scene.add(roof);
+    colliderHeight = height + roofHeight;
+    colliders[colliders.length - 1].maxY = colliderHeight;
   }
 }
 
