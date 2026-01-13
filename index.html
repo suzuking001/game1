@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>City Walk - three.js</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="hud">
+      <div class="title">City Walk</div>
+      <div class="hint">Click to start. WASD to move, mouse to look.</div>
+      <div class="hint">Shift = run, Space = hop, Esc = unlock.</div>
+      <div class="hint">Left click = shoot.</div>
+    </div>
+    <div id="status"></div>
+    <div id="damage"></div>
+    <div id="crosshair"></div>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.161.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.161.0/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

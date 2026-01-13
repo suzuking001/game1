@@ -1,0 +1,8 @@
+CesiumMan (player.glb)
+Source: https://github.com/KhronosGroup/glTF-Sample-Models/tree/master/2.0/CesiumMan
+License: CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Trademark: https://github.com/AnalyticalGraphicsInc/cesium/wiki/CesiumTrademark.pdf
+
+RiggedSimple (enemy.glb)
+Source: https://github.com/KhronosGroup/glTF-Sample-Models/tree/master/2.0/RiggedSimple
+License: CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
